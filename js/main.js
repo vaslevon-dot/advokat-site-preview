@@ -1,18 +1,17 @@
 /**
- * Клиентская логика сайта юридической практики (по ответам брифа клиента):
- * - Фиксация шапки и подсветка активного раздела при прокрутке
- * - Мобильное меню
- * - Предвыбор одного из 5 направлений в форме по клику из карточки специализации
- * - Фильтрация кейсов по направлениям (Энергетика, Военное право, Налоги/Субсидиарка/Отмена актов)
- * - Умное форматирование телефона (+7) с поддержкой ввода @username для Telegram и MAX
- * - Отправка лаконичной формы без загрузки файлов (согласно п. 14 брифа)
+ * Клиентская логика сайта «ВАСИЛЬЕВ — Юридическая практика»
+ * - Два отдельных входа («Защита бизнеса» и «Военное право») с синхронной фильтрацией направлений и кейсов
+ * - Навигация, мобильное меню, предвыбор направления в форме
+ * - Модальное окно архивного выпуска телепередачи «Юридический советник» (РЕН ТВ, 2013)
+ * - Валидация формы с обязательной ручной отметкой согласия на обработку персональных данных (152-ФЗ)
  */
 
 (function () {
   'use strict';
 
   const SITE_CONFIG = {
-    formEndpoint: ''
+    formEndpoint: '',
+    telegramUsername: 'uristsudRussia'
   };
 
   /* 1. Шапка и активные пункты меню */
@@ -74,8 +73,86 @@
     });
   }
 
-  /* 3. Переход из карточки направления с предвыбором темы */
+  /* 3. Разделение потоков: «Защита бизнеса» / «Военное право» / «Все направления» */
+  const trackTabs = Array.from(document.querySelectorAll('.track-tab'));
+  const practiceCards = Array.from(document.querySelectorAll('.practice-card[data-segment]'));
+  const overviewPanels = Array.from(document.querySelectorAll('.overview-panel[data-overview-group]'));
+  const filterButtons = Array.from(document.querySelectorAll('.filter-btn'));
+  const caseCards = Array.from(document.querySelectorAll('.case-card'));
   const topicSelect = document.getElementById('clientTopic');
+
+  function applyCaseFilter(filter) {
+    filterButtons.forEach((btn) => {
+      const active = btn.getAttribute('data-filter') === filter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    caseCards.forEach((card) => {
+      const cat = card.getAttribute('data-category');
+      card.hidden = !(filter === 'all' || cat === filter);
+    });
+  }
+
+  function applyTrack(track) {
+    trackTabs.forEach((tab) => {
+      const active = tab.getAttribute('data-track') === track;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    practiceCards.forEach((card) => {
+      const seg = card.getAttribute('data-segment');
+      card.hidden = !(track === 'all' || seg === track);
+    });
+
+    overviewPanels.forEach((panel) => {
+      const grp = panel.getAttribute('data-overview-group');
+      panel.hidden = !(track === 'all' || grp === track);
+    });
+
+    const overviewSplit = document.getElementById('overviewSplit');
+    if (overviewSplit) {
+      overviewSplit.style.gridTemplateColumns = track === 'all' ? '' : '1fr';
+    }
+
+    // Синхронизируем фильтр кейсов и тему в форме
+    applyCaseFilter(track);
+    if (track === 'military' && topicSelect) {
+      topicSelect.value = 'Защита прав военнослужащих';
+    }
+  }
+
+  trackTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      applyTrack(tab.getAttribute('data-track') || 'all');
+    });
+  });
+
+  document.querySelectorAll('[data-entry-track]').forEach((trigger) => {
+    trigger.addEventListener('click', () => {
+      const targetTrack = trigger.getAttribute('data-entry-track') || 'all';
+      applyTrack(targetTrack);
+    });
+  });
+
+  // Если кликнули по якорю конкретной карточки из навигатора — убеждаемся, что она видима
+  document.querySelectorAll('.overview-panel a[href^="#dir-"]').forEach((anchor) => {
+    anchor.addEventListener('click', () => {
+      const targetEl = document.querySelector(anchor.getAttribute('href'));
+      if (targetEl && targetEl.hidden) {
+        applyTrack('all');
+      }
+    });
+  });
+
+  filterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyCaseFilter(btn.getAttribute('data-filter') || 'all');
+    });
+  });
+
+  /* 4. Предвыбор направления в форме из карточки услуги */
   const nameInput = document.getElementById('clientName');
 
   document.querySelectorAll('[data-select-topic]').forEach((link) => {
@@ -94,26 +171,7 @@
     });
   });
 
-  /* 4. Фильтрация кейсов */
-  const filterButtons = Array.from(document.querySelectorAll('.filter-btn'));
-  const caseCards = Array.from(document.querySelectorAll('.case-card'));
-
-  filterButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const filter = btn.getAttribute('data-filter');
-      filterButtons.forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      caseCards.forEach((card) => {
-        const cat = card.getAttribute('data-category');
-        card.hidden = !(filter === 'all' || cat === filter);
-      });
-    });
-  });
-
-  /* 5. Умное поле телефона / @username */
+  /* 5. Умное форматирование телефона (+7) с поддержкой ввода @никнейма */
   const contactInput = document.getElementById('clientContact');
   const channelRadios = Array.from(document.querySelectorAll('input[name="channel"]'));
 
@@ -147,11 +205,11 @@
     radio.addEventListener('change', () => {
       if (!contactInput) return;
       contactInput.placeholder =
-        radio.value === 'Звонок' ? '+7 (___) ___-__-__' : '+7 (___) ___-__-__ или @username';
+        radio.value === 'Звонок' ? '+7 (___) ___-__-__' : 'Телефон или никнейм';
     });
   });
 
-  /* 6. Отправка формы */
+  /* 6. Валидация и отправка формы обращения */
   const consultForm = document.getElementById('consultForm');
   const formSuccess = document.getElementById('formSuccess');
   const formSuccessSummary = document.getElementById('formSuccessSummary');
@@ -167,6 +225,7 @@
       const consentErr = document.getElementById('consentError');
       const consentBox = document.getElementById('clientConsent');
       const regionInput = document.getElementById('clientRegion');
+      const messageInput = document.getElementById('clientMessage');
 
       if (nameErr) nameErr.textContent = '';
       if (contactErr) contactErr.textContent = '';
@@ -174,8 +233,9 @@
 
       const nameVal = nameInput ? nameInput.value.trim() : '';
       const contactVal = contactInput ? contactInput.value.trim() : '';
-      const topicVal = topicSelect ? topicSelect.value : '';
+      const topicVal = topicSelect && topicSelect.value ? topicSelect.value : 'Общий вопрос';
       const regionVal = regionInput ? regionInput.value.trim() : '';
+      const msgVal = messageInput ? messageInput.value.trim() : '';
       const channelEl = document.querySelector('input[name="channel"]:checked');
       const channelVal = channelEl ? channelEl.value : 'Telegram';
 
@@ -187,14 +247,14 @@
       }
 
       const digitsCount = contactVal.replace(/\D/g, '').length;
-      const isHandle = contactVal.startsWith('@') && contactVal.length >= 3;
+      const isHandle = contactVal.length >= 3 && (contactVal.startsWith('@') || /[a-zA-Z]/.test(contactVal));
       if (digitsCount < 10 && !isHandle) {
-        if (contactErr) contactErr.textContent = 'Укажите номер телефона или @никнейм в Telegram / MAX.';
+        if (contactErr) contactErr.textContent = 'Укажите корректный номер телефона или никнейм.';
         hasError = true;
       }
 
-      if (consentBox && !consentBox.checked) {
-        if (consentErr) consentErr.textContent = 'Необходимо согласие на обработку данных.';
+      if (!consentBox || !consentBox.checked) {
+        if (consentErr) consentErr.textContent = 'Для отправки обращения необходимо отметить согласие на обработку персональных данных.';
         hasError = true;
       }
 
@@ -203,7 +263,7 @@
       const originalHTML = submitBtn ? submitBtn.innerHTML : '';
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.innerHTML = '<span>Отправка запроса...</span>';
+        submitBtn.innerHTML = '<span>Отправка обращения...</span>';
       }
 
       try {
@@ -212,21 +272,34 @@
           const res = await fetch(SITE_CONFIG.formEndpoint, { method: 'POST', body: formData });
           if (!res.ok) throw new Error('Request failed');
         } else {
-          await new Promise((r) => setTimeout(r, 350));
+          await new Promise((r) => setTimeout(r, 300));
         }
 
         if (formSuccessSummary) {
           formSuccessSummary.textContent =
             nameVal +
-            ', ваш запрос по направлению «' +
+            ', ваше обращение по направлению «' +
             topicVal +
             '»' +
-            (regionVal ? ' (регион: ' + regionVal + ')' : '') +
-            ' принят. Свяжемся с вами через ' +
+            (regionVal ? ' (' + regionVal + ')' : '') +
+            ' зарегистрировано. Способ связи: ' +
             channelVal +
             ' (' +
             contactVal +
             ').';
+        }
+
+        const tgBtn = document.getElementById('sendToTelegramBtn');
+        if (tgBtn && SITE_CONFIG.telegramUsername) {
+          const draft = encodeURIComponent(
+            'Здравствуйте, Дмитрий Александрович! Обращение с сайта.\n' +
+              'Имя: ' + nameVal + '\n' +
+              'Контакт (' + channelVal + '): ' + contactVal + '\n' +
+              'Направление: ' + topicVal +
+              (regionVal ? '\nРегион: ' + regionVal : '') +
+              (msgVal ? '\nСитуация: ' + msgVal : '')
+          );
+          tgBtn.href = 'https://t.me/' + SITE_CONFIG.telegramUsername + '?text=' + draft;
         }
 
         consultForm.hidden = true;
@@ -248,8 +321,8 @@
     });
   }
 
-  /* 7. Модальное окно Политики конфиденциальности */
-  const privacyModal = document.getElementById('privacyModal');
+  /* 7. Модальное окно телепередачи «Юридический советник» */
+  const broadcastModal = document.getElementById('broadcastModal');
   let lastFocused = null;
 
   function openModal(modal) {
@@ -262,17 +335,17 @@
   }
 
   function closeModal() {
-    if (!privacyModal || privacyModal.hidden) return;
-    privacyModal.hidden = true;
+    if (!broadcastModal || broadcastModal.hidden) return;
+    broadcastModal.hidden = true;
     document.body.style.overflow = '';
     if (lastFocused && typeof lastFocused.focus === 'function') {
       lastFocused.focus();
     }
   }
 
-  ['openPrivacyModal', 'openPrivacyFooter'].forEach((id) => {
-    const btn = document.getElementById(id);
-    if (btn) btn.addEventListener('click', () => openModal(privacyModal));
+  ['openBroadcastMedia', 'openBroadcastBtn'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', () => openModal(broadcastModal));
   });
 
   document.querySelectorAll('[data-close-modal]').forEach((el) => {
